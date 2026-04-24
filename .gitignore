@@ -13,3 +13,17 @@
 .externalNativeBuild
 .cxx
 local.properties
+/.idea/appInsightsSettings.xml
+/.idea/AndroidProjectSystem.xml
+/.idea/.name
+/.idea/deploymentTargetSelector.xml
+/.idea/compiler.xml
+/.idea/deviceManager.xml
+/.idea/gradle.xml
+/.kotlin/errors/errors-1777012384237.log
+/.idea/migrations.xml
+/.idea/misc.xml
+/.idea/inspectionProfiles/Project_Default.xml
+/.idea/runConfigurations.xml
+/.vscode/settings.json
+/.idea/vcs.xml

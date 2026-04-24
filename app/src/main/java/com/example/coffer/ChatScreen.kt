@@ -1,0 +1,416 @@
+package com.example.coffer
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Gemma 4 E2B 聊天界面
+ *
+ * 包含：
+ * - 顶部标题栏
+ * - 消息列表（支持流式显示）
+ * - 底部输入区域
+ * - 模型加载状态提示
+ */
+@Composable
+fun ChatScreen(viewModel: ChatViewModel) {
+    val messages by viewModel.messages.collectAsState()
+    val isModelReady by viewModel.isModelReady.collectAsState()
+    val loadingStatus by viewModel.loadingStatus.collectAsState()
+    val isGenerating by viewModel.isGenerating.collectAsState()
+    val errorMessage by viewModel.errorMessage.collectAsState()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
+    // 新消息时自动滚动到底部
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    // 显示错误信息
+    LaunchedEffect(errorMessage) {
+        errorMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearError()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = Color(0xFF0F0F1A),
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // ===== 顶部标题栏 =====
+            HeaderBar()
+
+            // ===== 消息列表 =====
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 模型加载状态提示
+                if (!isModelReady) {
+                    item {
+                        LoadingCard(statusText = loadingStatus)
+                    }
+                }
+
+                // 空状态欢迎语
+                if (isModelReady && messages.isEmpty()) {
+                    item {
+                        WelcomeCard()
+                    }
+                }
+
+                // 聊天消息
+                items(messages) { message ->
+                    MessageBubble(message = message)
+                }
+
+                // AI 正在生成的指示器
+                if (isGenerating) {
+                    item {
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                }
+            }
+
+            // ===== 底部输入区域 =====
+            InputBar(
+                isModelReady = isModelReady,
+                isGenerating = isGenerating,
+                onSend = { viewModel.sendMessage(it) },
+            )
+        }
+    }
+}
+
+// ==================== 子组件 ====================
+
+/**
+ * 顶部标题栏
+ */
+@Composable
+private fun HeaderBar() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF1A1A2E),
+                        Color(0xFF16213E),
+                    )
+                )
+            )
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Gemma 图标占位
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF4FC3F7), Color(0xFF7C4DFF))
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("G", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Gemma 4 E2B",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                )
+                Text(
+                    text = "On-Device AI · LiteRT-LM",
+                    color = Color(0xFF8E99A4),
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 模型加载中卡片
+ */
+@Composable
+private fun LoadingCard(statusText: String) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 32.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A2E)),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CircularProgressIndicator(
+                color = Color(0xFF4FC3F7),
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(48.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = statusText,
+                color = Color(0xFFB0BEC5),
+                fontSize = 14.sp,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "首次加载约需 5-10 秒",
+                color = Color(0xFF546E7A),
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 欢迎卡片（模型加载完成、无消息时显示）
+ */
+@Composable
+private fun WelcomeCard() {
+    AnimatedVisibility(visible = true, enter = fadeIn()) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 32.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A2E)),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("🤖", fontSize = 48.sp)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Gemma 4 已就绪",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 20.sp,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "模型运行在设备端，无需联网\n输入任何问题开始对话",
+                    color = Color(0xFF8E99A4),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 消息气泡
+ */
+@Composable
+private fun MessageBubble(message: ChatMessage) {
+    val isUser = message.isUser
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(
+                    RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isUser) 16.dp else 4.dp,
+                        bottomEnd = if (isUser) 4.dp else 16.dp,
+                    )
+                )
+                .background(
+                    if (isUser) {
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF4FC3F7), Color(0xFF7C4DFF))
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1E2A3A), Color(0xFF1A1F35))
+                        )
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = message.text.ifEmpty { "..." },
+                color = if (isUser) Color.White else Color(0xFFE0E0E0),
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 底部输入栏
+ */
+@Composable
+private fun InputBar(
+    isModelReady: Boolean,
+    isGenerating: Boolean,
+    onSend: (String) -> Unit,
+) {
+    var inputText by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1A1A2E))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                modifier = Modifier.weight(1f),
+                placeholder = {
+                    Text(
+                        text = if (!isModelReady) "模型加载中..." else "输入消息...",
+                        color = Color(0xFF546E7A),
+                    )
+                },
+                enabled = isModelReady && !isGenerating,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color(0xFFB0BEC5),
+                    cursorColor = Color(0xFF4FC3F7),
+                    focusedBorderColor = Color(0xFF4FC3F7),
+                    unfocusedBorderColor = Color(0xFF2A2A3E),
+                    focusedContainerColor = Color(0xFF0F0F1A),
+                    unfocusedContainerColor = Color(0xFF0F0F1A),
+                ),
+                shape = RoundedCornerShape(24.dp),
+                singleLine = false,
+                maxLines = 4,
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // 发送按钮
+            IconButton(
+                onClick = {
+                    if (inputText.isNotBlank()) {
+                        onSend(inputText)
+                        inputText = ""
+                    }
+                },
+                enabled = isModelReady && !isGenerating && inputText.isNotBlank(),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isModelReady && !isGenerating && inputText.isNotBlank()) {
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF4FC3F7), Color(0xFF7C4DFF))
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF2A2A3E), Color(0xFF2A2A3E))
+                            )
+                        }
+                    ),
+            ) {
+                if (isGenerating) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Text(
+                        text = "↑",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
