@@ -51,6 +51,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
 
 /**
  * Gemma 4 E2B 聊天界面
@@ -69,6 +70,27 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val isGenerating by viewModel.isGenerating.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
+    ChatScreenContent(
+        messages = messages,
+        isModelReady = isModelReady,
+        loadingStatus = loadingStatus,
+        isGenerating = isGenerating,
+        errorMessage = errorMessage,
+        onClearError = { viewModel.clearError() },
+        onSend = { viewModel.sendMessage(it) }
+    )
+}
+
+@Composable
+fun ChatScreenContent(
+    messages: List<ChatMessage>,
+    isModelReady: Boolean,
+    loadingStatus: String,
+    isGenerating: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onSend: (String) -> Unit,
+) {
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
 
@@ -83,7 +105,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
             snackbarHostState.showSnackbar(it)
-            viewModel.clearError()
+            onClearError()
         }
     }
 
@@ -142,7 +164,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
             InputBar(
                 isModelReady = isModelReady,
                 isGenerating = isGenerating,
-                onSend = { viewModel.sendMessage(it) },
+                onSend = onSend,
             )
         }
     }
@@ -412,5 +434,43 @@ private fun InputBar(
                 }
             }
         }
+    }
+}
+
+// ==================== 预览区域 ====================
+
+@Preview(showBackground = true, backgroundColor = 0xFF0F0F1A)
+@Composable
+fun ChatScreenPreview_Loading() {
+    MaterialTheme {
+        ChatScreenContent(
+            messages = emptyList(),
+            isModelReady = false,
+            loadingStatus = "正在加载 Gemma 4 E2B 模型...",
+            isGenerating = false,
+            errorMessage = null,
+            onClearError = {},
+            onSend = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0F0F1A)
+@Composable
+fun ChatScreenPreview_Chatting() {
+    MaterialTheme {
+        ChatScreenContent(
+            messages = listOf(
+                ChatMessage("你好！", isUser = true),
+                ChatMessage("你好！我是运行在设备端的 Gemma 4，请问有什么我可以帮你的吗？", isUser = false),
+                ChatMessage("你能做什么？", isUser = true)
+            ),
+            isModelReady = true,
+            loadingStatus = "",
+            isGenerating = true,
+            errorMessage = null,
+            onClearError = {},
+            onSend = {}
+        )
     }
 }
