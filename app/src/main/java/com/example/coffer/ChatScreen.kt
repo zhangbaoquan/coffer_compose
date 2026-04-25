@@ -35,7 +35,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,21 +75,88 @@ import androidx.compose.ui.tooling.preview.Preview
  */
 @Composable
 fun ChatScreen(viewModel: ChatViewModel) {
+    val sessions by viewModel.sessions.collectAsState()
+    val currentSessionId by viewModel.currentSessionId.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val isModelReady by viewModel.isModelReady.collectAsState()
     val loadingStatus by viewModel.loadingStatus.collectAsState()
     val isGenerating by viewModel.isGenerating.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
-    ChatScreenContent(
-        messages = messages,
-        isModelReady = isModelReady,
-        loadingStatus = loadingStatus,
-        isGenerating = isGenerating,
-        errorMessage = errorMessage,
-        onClearError = { viewModel.clearError() },
-        onSend = { viewModel.sendMessage(it) }
-    )
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = Color(0xFF1A1A2E),
+                drawerContentColor = Color.White
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                // 新建对话按钮
+                NavigationDrawerItem(
+                    icon = { Icon(Icons.Default.Add, contentDescription = "New Chat") },
+                    label = { Text("新的对话") },
+                    selected = false,
+                    onClick = {
+                        viewModel.startNewChat()
+                        coroutineScope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color(0xFF2A2A3E),
+                        unselectedIconColor = Color.White,
+                        unselectedTextColor = Color.White
+                    )
+                )
+                
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "历史记录",
+                    color = Color(0xFF8E99A4),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp)
+                )
+                
+                // 会话列表
+                LazyColumn {
+                    items(sessions) { session ->
+                        NavigationDrawerItem(
+                            label = { 
+                                Text(
+                                    text = session.title,
+                                    maxLines = 1,
+                                    color = if (session.id == currentSessionId) Color(0xFF4FC3F7) else Color.White
+                                ) 
+                            },
+                            selected = session.id == currentSessionId,
+                            onClick = {
+                                viewModel.switchSession(session.id)
+                                coroutineScope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = Color(0xFF2A2A3E),
+                                unselectedContainerColor = Color.Transparent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) {
+        ChatScreenContent(
+            messages = messages,
+            isModelReady = isModelReady,
+            loadingStatus = loadingStatus,
+            isGenerating = isGenerating,
+            errorMessage = errorMessage,
+            onClearError = { viewModel.clearError() },
+            onSend = { viewModel.sendMessage(it) },
+            onMenuClick = { coroutineScope.launch { drawerState.open() } }
+        )
+    }
 }
 
 @Composable
@@ -90,6 +168,7 @@ fun ChatScreenContent(
     errorMessage: String?,
     onClearError: () -> Unit,
     onSend: (String) -> Unit,
+    onMenuClick: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -122,7 +201,7 @@ fun ChatScreenContent(
                 .imePadding()
         ) {
             // ===== 顶部标题栏 =====
-            HeaderBar()
+            HeaderBar(onMenuClick = onMenuClick)
 
             // ===== 消息列表 =====
             LazyColumn(
@@ -176,7 +255,7 @@ fun ChatScreenContent(
  * 顶部标题栏
  */
 @Composable
-private fun HeaderBar() {
+private fun HeaderBar(onMenuClick: () -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -191,6 +270,10 @@ private fun HeaderBar() {
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onMenuClick, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             // Gemma 图标占位
             Box(
                 modifier = Modifier

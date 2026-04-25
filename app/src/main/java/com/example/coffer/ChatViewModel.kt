@@ -12,9 +12,12 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -35,9 +38,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // ============ UI 状态 ============
 
-    /** 聊天消息列表 */
-    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
-    val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+    /** 聊天会话列表 */
+    private val _sessions = MutableStateFlow<List<ChatSession>>(listOf(ChatSession()))
+    val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
+
+    /** 当前选中的会话 ID */
+    private val _currentSessionId = MutableStateFlow(_sessions.value.first().id)
+    val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
+
+    /** 当前会话的聊天消息列表（动态派生） */
+    val messages: StateFlow<List<ChatMessage>> = combine(_sessions, _currentSessionId) { sessionList, id ->
+        sessionList.find { it.id == id }?.messages ?: emptyList()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** 模型是否已加载完成 */
     private val _isModelReady = MutableStateFlow(false)
@@ -63,6 +75,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         initializeModel()
     }
+
+    private fun getConversationConfig() = ConversationConfig(
+        systemInstruction = Contents.of("你是一个乐于助人的中文AI助手，名叫 Gemma。请用简洁友好的中文回答用户的问题。"),
+        samplerConfig = SamplerConfig(
+            topK = 40,
+            topP = 0.95,
+            temperature = 0.8,
+        ),
+    )
 
     /**
      * 在后台协程中初始化 LiteRT-LM Engine
@@ -102,15 +123,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 engine = newEngine
 
                 // 3. 创建 Conversation
-                val conversationConfig = ConversationConfig(
-                    systemInstruction = Contents.of("你是一个乐于助人的中文AI助手，名叫 Gemma。请用简洁友好的中文回答用户的问题。"),
-                    samplerConfig = SamplerConfig(
-                        topK = 40,
-                        topP = 0.95,
-                        temperature = 0.8,
-                    ),
-                )
-                conversation = newEngine.createConversation(conversationConfig)
+                conversation = newEngine.createConversation(getConversationConfig())
 
                 _isModelReady.value = true
                 _loadingStatus.value = "模型加载完成！"
@@ -133,18 +146,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val currentConversation = conversation ?: return
 
         viewModelScope.launch(Dispatchers.IO) {
-            // 1. 添加用户消息到列表
-            _messages.value = _messages.value + ChatMessage(
-                text = userText,
-                isUser = true,
-            )
+            val sessionList = _sessions.value
+            val currentId = _currentSessionId.value
+            val sessionIndex = sessionList.indexOfFirst { it.id == currentId }
+            if (sessionIndex == -1) return@launch
+            
+            val session = sessionList[sessionIndex]
+            
+            // 自动更新标题
+            val newTitle = if (session.messages.isEmpty()) {
+                userText.take(10) + if (userText.length > 10) "..." else ""
+            } else {
+                session.title
+            }
 
+            // 1. 添加用户消息到列表
+            var currentMessages = session.messages + ChatMessage(text = userText, isUser = true)
+            
             // 2. 添加一个空的 AI 消息占位符（用于流式填充）
-            val aiMessageIndex = _messages.value.size
-            _messages.value = _messages.value + ChatMessage(
-                text = "",
-                isUser = false,
-            )
+            val aiMessageIndex = currentMessages.size
+            currentMessages = currentMessages + ChatMessage(text = "", isUser = false)
+            
+            // 更新 session 列表
+            _sessions.value = sessionList.toMutableList().apply {
+                this[sessionIndex] = session.copy(title = newTitle, messages = currentMessages)
+            }
 
             _isGenerating.value = true
 
@@ -158,13 +184,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     .collect { partialMessage ->
                         responseBuilder.append(partialMessage.toString())
+                        
                         // 更新 AI 消息内容（实现打字机效果）
-                        val updatedMessages = _messages.value.toMutableList()
-                        updatedMessages[aiMessageIndex] = ChatMessage(
-                            text = responseBuilder.toString(),
-                            isUser = false,
-                        )
-                        _messages.value = updatedMessages
+                        val latestSessionList = _sessions.value
+                        val latestIndex = latestSessionList.indexOfFirst { it.id == currentId }
+                        if (latestIndex != -1) {
+                            val latestSession = latestSessionList[latestIndex]
+                            val updatedMessages = latestSession.messages.toMutableList()
+                            updatedMessages[aiMessageIndex] = ChatMessage(
+                                text = responseBuilder.toString(),
+                                isUser = false,
+                            )
+                            _sessions.value = latestSessionList.toMutableList().apply {
+                                this[latestIndex] = latestSession.copy(messages = updatedMessages)
+                            }
+                        }
                     }
 
             } catch (e: Exception) {
@@ -172,6 +206,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isGenerating.value = false
             }
+        }
+    }
+
+    /** 开始新对话 */
+    fun startNewChat() {
+        if (isGenerating.value) return
+        
+        viewModelScope.launch(Dispatchers.IO) {
+            conversation?.close()
+            conversation = engine?.createConversation(getConversationConfig())
+            
+            val newSession = ChatSession()
+            _sessions.value = listOf(newSession) + _sessions.value
+            _currentSessionId.value = newSession.id
+            clearError()
+        }
+    }
+
+    /** 切换历史对话 */
+    fun switchSession(sessionId: String) {
+        if (isGenerating.value) return
+        if (_currentSessionId.value == sessionId) return
+        
+        _currentSessionId.value = sessionId
+        clearError()
+        
+        viewModelScope.launch(Dispatchers.IO) {
+            conversation?.close()
+            conversation = engine?.createConversation(getConversationConfig())
         }
     }
 
