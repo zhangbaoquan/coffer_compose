@@ -45,7 +45,12 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -67,7 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 
 /**
- * Gemma 4 E2B 聊天界面
+ * Gemma 4 E4B 聊天界面
  *
  * 包含：
  * - 顶部标题栏
@@ -155,7 +160,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
             isGenerating = isGenerating,
             errorMessage = errorMessage,
             onClearError = { viewModel.clearError() },
-            onSend = { viewModel.sendMessage(it) },
+            onSend = { text, uri -> viewModel.sendMessage(text, uri) },
             onMenuClick = { coroutineScope.launch { drawerState.open() } }
         )
     }
@@ -169,7 +174,7 @@ fun ChatScreenContent(
     isGenerating: Boolean,
     errorMessage: String?,
     onClearError: () -> Unit,
-    onSend: (String) -> Unit,
+    onSend: (String, android.net.Uri?) -> Unit,
     onMenuClick: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -294,7 +299,7 @@ private fun HeaderBar(onMenuClick: () -> Unit = {}) {
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "Gemma 4 E2B",
+                    text = "Gemma 4 E4B",
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 18.sp,
@@ -422,12 +427,30 @@ private fun MessageBubble(message: ChatMessage) {
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Text(
-                text = message.text.ifEmpty { "..." },
-                color = if (isUser) Color.White else Color(0xFFE0E0E0),
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-            )
+            Column {
+                if (message.imageUri != null) {
+                    AsyncImage(
+                        model = message.imageUri,
+                        contentDescription = "User Image",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                    if (message.text.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+                if (message.text.isNotBlank() || message.imageUri == null) {
+                    Text(
+                        text = message.text.ifEmpty { "..." },
+                        color = if (isUser) Color.White else Color(0xFFE0E0E0),
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                    )
+                }
+            }
         }
     }
 }
@@ -439,20 +462,62 @@ private fun MessageBubble(message: ChatMessage) {
 private fun InputBar(
     isModelReady: Boolean,
     isGenerating: Boolean,
-    onSend: (String) -> Unit,
+    onSend: (String, android.net.Uri?) -> Unit,
 ) {
     var inputText by remember { mutableStateOf("") }
+    var selectedImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        selectedImageUri = uri
+    }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF1A1A2E))
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
+        // 图片预览区
+        if (selectedImageUri != null) {
+            Box(modifier = Modifier.padding(bottom = 8.dp)) {
+                AsyncImage(
+                    model = selectedImageUri,
+                    contentDescription = "Selected Image",
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Crop
+                )
+                IconButton(
+                    onClick = { selectedImageUri = null },
+                    modifier = Modifier
+                        .size(20.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Remove Image", tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
+            // 选择图片按钮
+            IconButton(
+                onClick = { launcher.launch("image/*") },
+                enabled = isModelReady && !isGenerating,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Add Image", tint = Color(0xFF8E99A4))
+            }
+            
+            Spacer(modifier = Modifier.width(4.dp))
+
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -481,19 +546,21 @@ private fun InputBar(
             Spacer(modifier = Modifier.width(8.dp))
 
             // 发送按钮
+            val canSend = isModelReady && !isGenerating && (inputText.isNotBlank() || selectedImageUri != null)
             IconButton(
                 onClick = {
-                    if (inputText.isNotBlank()) {
-                        onSend(inputText)
+                    if (canSend) {
+                        onSend(inputText, selectedImageUri)
                         inputText = ""
+                        selectedImageUri = null
                     }
                 },
-                enabled = isModelReady && !isGenerating && inputText.isNotBlank(),
+                enabled = canSend,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isModelReady && !isGenerating && inputText.isNotBlank()) {
+                        if (canSend) {
                             Brush.linearGradient(
                                 colors = listOf(Color(0xFF4FC3F7), Color(0xFF7C4DFF))
                             )
@@ -532,11 +599,11 @@ fun ChatScreenPreview_Loading() {
         ChatScreenContent(
             messages = emptyList(),
             isModelReady = false,
-            loadingStatus = "正在加载 Gemma 4 E2B 模型...",
+            loadingStatus = "正在加载 Gemma 4 E4B 模型...",
             isGenerating = false,
             errorMessage = null,
             onClearError = {},
-            onSend = {}
+            onSend = { _, _ -> }
         )
     }
 }
@@ -556,7 +623,7 @@ fun ChatScreenPreview_Chatting() {
             isGenerating = true,
             errorMessage = null,
             onClearError = {},
-            onSend = {}
+            onSend = { _, _ -> }
         )
     }
 }

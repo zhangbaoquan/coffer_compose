@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * ChatViewModel - 管理 Gemma 4 E2B 模型的加载、对话和 UI 状态
+ * ChatViewModel - 管理 Gemma 4 E4B 模型的加载、对话和 UI 状态
  *
  * 核心职责：
  * 1. 在后台线程初始化 LiteRT-LM Engine（避免阻塞 UI）
@@ -33,7 +33,7 @@ import java.io.File
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
-        private const val MODEL_FILENAME = "gemma-4-E2B-it.litertlm"
+        private const val MODEL_FILENAME = "gemma-4-E4B-it.litertlm"
     }
 
     // ============ UI 状态 ============
@@ -102,18 +102,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                _loadingStatus.value = "正在加载 Gemma 4 E2B 模型..."
+                _loadingStatus.value = "正在加载 Gemma 4 E4B 模型..."
 
                 // 删除旧的 xnnpack cache 文件（避免缓存损坏导致崩溃）
                 context.filesDir.listFiles()?.filter {
                     it.name.startsWith(MODEL_FILENAME) && it.name.contains("xnnpack_cache")
                 }?.forEach { it.delete() }
 
-                // 1. 配置 Engine
+                // 1. 配置 Engine（视觉后端必须用 GPU，CPU ViT 有已知的 SIGSEGV 崩溃）
                 val engineConfig = EngineConfig(
                     modelPath = modelFile.absolutePath,
-                    backend = Backend.CPU(), // 先用 CPU 确保兼容性
-                    cacheDir = context.cacheDir.absolutePath, // 使用 cacheDir 存放 xnnpack 缓存
+                    backend = Backend.CPU(),
+                    visionBackend = Backend.GPU(), // 多模态视觉处理使用 GPU
+                    cacheDir = context.cacheDir.absolutePath,
                 )
 
                 // 2. 创建并初始化 Engine（耗时操作）
@@ -139,9 +140,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 发送用户消息并获取 AI 流式回复
      *
      * @param userText 用户输入的文本
+     * @param imageUri 用户选择的图片 (可选)
      */
-    fun sendMessage(userText: String) {
-        if (userText.isBlank() || _isGenerating.value) return
+    fun sendMessage(userText: String, imageUri: android.net.Uri? = null) {
+        if ((userText.isBlank() && imageUri == null) || _isGenerating.value) return
 
         val currentConversation = conversation ?: return
 
@@ -161,7 +163,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 1. 添加用户消息到列表
-            var currentMessages = session.messages + ChatMessage(text = userText, isUser = true)
+            var currentMessages = session.messages + ChatMessage(text = userText, isUser = true, imageUri = imageUri)
             
             // 2. 添加一个空的 AI 消息占位符（用于流式填充）
             val aiMessageIndex = currentMessages.size
@@ -175,10 +177,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _isGenerating.value = true
 
             try {
-                // 3. 通过 Flow 发送消息并流式接收回复
+                // 3. 准备消息体（支持多模态图片+文本）
                 val responseBuilder = StringBuilder()
-                currentConversation.sendMessageAsync(userText)
-                    .catch { e ->
+                val flow = if (imageUri != null) {
+                    val tempFilePath = resizeImageAndSaveToFile(imageUri)
+                    if (tempFilePath != null) {
+                        val contents = com.google.ai.edge.litertlm.Contents.of(
+                            com.google.ai.edge.litertlm.Content.ImageFile(tempFilePath),
+                            com.google.ai.edge.litertlm.Content.Text(userText)
+                        )
+                        currentConversation.sendMessageAsync(contents)
+                    } else {
+                        currentConversation.sendMessageAsync(userText)
+                    }
+                } else {
+                    currentConversation.sendMessageAsync(userText)
+                }
+
+                flow.catch { e ->
                         _errorMessage.value = "生成回复出错: ${e.message}"
                         _isGenerating.value = false
                     }
@@ -255,6 +271,42 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             engine?.close()
         } catch (e: Exception) {
             // 忽略关闭时的异常
+        }
+    }
+
+    /** 压缩图片并保存到缓存文件，返回文件绝对路径 */
+    private fun resizeImageAndSaveToFile(uri: android.net.Uri): String? {
+        return try {
+            val context = getApplication<Application>()
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { 
+                android.graphics.BitmapFactory.decodeStream(it, null, options) 
+            }
+            
+            val maxDimen = 512
+            var inSampleSize = 1
+            if (options.outHeight > maxDimen || options.outWidth > maxDimen) {
+                val halfHeight = options.outHeight / 2
+                val halfWidth = options.outWidth / 2
+                while (halfHeight / inSampleSize >= maxDimen && halfWidth / inSampleSize >= maxDimen) {
+                    inSampleSize *= 2
+                }
+            }
+
+            val decodeOptions = android.graphics.BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { 
+                android.graphics.BitmapFactory.decodeStream(it, null, decodeOptions) 
+            } ?: return null
+
+            val tempFile = java.io.File(context.cacheDir, "temp_upload_image.jpg")
+            java.io.FileOutputStream(tempFile).use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+            }
+            bitmap.recycle()
+            tempFile.absolutePath
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
         }
     }
 }
